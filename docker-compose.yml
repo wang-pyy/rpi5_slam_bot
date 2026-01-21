@@ -1,0 +1,75 @@
+version: '3.8'
+
+services:
+  robot_slam:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: robot_slam_container
+
+    # Use host network for ROS 2 DDS communication
+    network_mode: host
+
+    # Required for hardware access
+    privileged: true
+
+    # Device mappings
+    devices:
+      # RPLIDAR A1 serial port
+      - /dev/ttyUSB0:/dev/ttyUSB0
+      # I2C bus for IMU and motor driver
+      - /dev/i2c-1:/dev/i2c-1
+
+    # Volume mappings for development
+    volumes:
+      # Mount source code for live editing
+      - ./src/robot_driver:/ros2_ws/src/robot_driver:rw
+      # Mount config directory
+      - ./src/robot_driver/config:/ros2_ws/src/robot_driver/config:rw
+      # Map storage for generated maps
+      - ./maps:/ros2_ws/maps:rw
+
+    # Environment variables
+    environment:
+      - ROS_DOMAIN_ID=0
+      - RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+      # For GUI applications (rviz2) if needed
+      - DISPLAY=${DISPLAY}
+      - QT_X11_NO_MITSHM=1
+
+    # Keep container running
+    stdin_open: true
+    tty: true
+
+    # Restart policy
+    restart: unless-stopped
+
+    # Start command - launch SLAM system
+    command: >
+      bash -c "
+        source /opt/ros/humble/setup.bash &&
+        source /ros2_ws/install/setup.bash &&
+        ros2 launch robot_driver slam.launch.py
+      "
+
+  # Optional: Development container for building
+  robot_dev:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: robot_dev_container
+    network_mode: host
+    privileged: true
+    devices:
+      - /dev/ttyUSB0:/dev/ttyUSB0
+      - /dev/i2c-1:/dev/i2c-1
+    volumes:
+      - ./src/robot_driver:/ros2_ws/src/robot_driver:rw
+      - ./maps:/ros2_ws/maps:rw
+    environment:
+      - ROS_DOMAIN_ID=0
+    stdin_open: true
+    tty: true
+    profiles:
+      - dev
+    command: bash

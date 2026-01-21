@@ -1,0 +1,109 @@
+# SLAM Toolbox Configuration for Raspberry Pi 5 Robot
+# Optimized for: No encoder, relying on scan matching + IMU
+#
+# Hardware:
+#   - RPLIDAR A1 (360 degree LIDAR)
+#   - BNO055 IMU (provides orientation)
+#   - No wheel encoders
+#
+# Key optimization: Heavy reliance on scan matching for pose estimation
+
+slam_toolbox:
+  ros__parameters:
+    # Plugin selection - use online async for real-time mapping
+    solver_plugin: solver_plugins::CeresSolver
+    ceres_linear_solver: SPARSE_NORMAL_CHOLESKY
+    ceres_preconditioner: SCHUR_JACOBI
+    ceres_trust_strategy: LEVENBERG_MARQUARDT
+    ceres_dogleg_type: TRADITIONAL_DOGLEG
+    ceres_loss_function: None
+
+    # Mapping mode
+    # online_async: Real-time async mapping (recommended for limited CPU)
+    # online_sync: Real-time sync mapping (more accurate but slower)
+    mode: mapping
+
+    # Frame IDs
+    odom_frame: odom
+    map_frame: map
+    base_frame: base_link
+    scan_topic: /scan
+    use_map_saver: true
+
+    # IMPORTANT: For no-encoder setup, we create odom from scan matching
+    # Set this to false since we don't have reliable wheel odometry
+    use_scan_matching: true
+    use_scan_barycenter: true
+
+    # Scan matching parameters - CRITICAL for no-encoder setup
+    # Higher values = more accurate but slower
+    minimum_travel_distance: 0.3      # Min distance before adding new scan (meters)
+    minimum_travel_heading: 0.3       # Min rotation before adding new scan (radians)
+
+    # Scan processing
+    scan_buffer_size: 10
+    scan_buffer_maximum_scan_distance: 10.0  # RPLIDAR A1 max range ~12m
+    minimum_time_interval: 0.5        # Minimum time between processing scans
+
+    # Link matching parameters
+    link_match_minimum_response_fine: 0.1
+    link_scan_maximum_distance: 1.5
+    loop_search_maximum_distance: 3.0
+
+    # Loop closure parameters
+    do_loop_closing: true
+    loop_match_minimum_chain_size: 10
+    loop_match_maximum_variance_coarse: 3.0
+    loop_match_minimum_response_coarse: 0.35
+    loop_match_minimum_response_fine: 0.45
+
+    # Correlation parameters for scan matching
+    # Fine tune these for RPLIDAR A1 characteristics
+    correlation_search_space_dimension: 0.5
+    correlation_search_space_resolution: 0.01
+    correlation_search_space_smear_deviation: 0.1
+
+    # Loop closure correlation parameters
+    loop_search_space_dimension: 8.0
+    loop_search_space_resolution: 0.05
+    loop_search_space_smear_deviation: 0.03
+
+    # Scan matcher parameters - optimized for no encoder
+    distance_variance_penalty: 0.5
+    angle_variance_penalty: 1.0
+
+    fine_search_angle_offset: 0.00349  # ~0.2 degrees
+    coarse_search_angle_offset: 0.349   # ~20 degrees
+    coarse_angle_resolution: 0.0349     # ~2 degrees
+
+    minimum_angle_penalty: 0.9
+    minimum_distance_penalty: 0.5
+    use_response_expansion: true
+
+    # Map parameters
+    resolution: 0.05                    # 5cm resolution (good for indoor)
+    map_update_interval: 5.0            # Update map every 5 seconds
+    max_laser_range: 12.0               # RPLIDAR A1 max range
+
+    # Transform settings
+    transform_publish_period: 0.02      # 50Hz TF publish rate
+    tf_buffer_duration: 30.0            # TF buffer duration in seconds
+
+    # Stack size for solver (increase for complex environments)
+    stack_size_to_use: 40000000         # 40MB stack
+
+    # IMU usage - IMPORTANT for no-encoder setup
+    # Note: SLAM Toolbox doesn't directly use IMU, but IMU helps with
+    # orientation estimation in the driver/robot_localization
+
+    # Enable debug output (set false for production)
+    debug_logging: false
+    throttle_scans: 1                   # Process every scan
+
+    # Interactive mode settings (for rviz2 plugin)
+    enable_interactive_mode: true
+
+    # Serialization for saving/loading maps
+    map_file_name: /ros2_ws/maps/robot_map
+    map_start_pose: [0.0, 0.0, 0.0]     # Initial pose [x, y, theta]
+    map_start_at_dock: true
