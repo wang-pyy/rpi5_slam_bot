@@ -1,4 +1,22 @@
+# ROS 2 编译产物
 build/
+install/
+log/
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# Docker 临时文件
+.docker/
+
+# 操作系统文件
+.DS_Store
+Thumbs.db
+
+# 个人配置文件
+.vscode/
+.idea/build/
 install/
 log/
 .vscode/
