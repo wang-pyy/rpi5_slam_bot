@@ -17,8 +17,10 @@ services:
     devices:
       # RPLIDAR A1 serial port
       - /dev/ttyUSB0:/dev/ttyUSB0
-      # I2C bus for IMU and motor driver
+      # I2C bus for IMU (BNO055)
       - /dev/i2c-1:/dev/i2c-1
+      # I2C bus for motor driver (Yahboom)
+      - /dev/i2c-2:/dev/i2c-2
 
     # Volume mappings for development
     volumes:
@@ -62,7 +64,10 @@ services:
     privileged: true
     devices:
       - /dev/ttyUSB0:/dev/ttyUSB0
+      # I2C bus for IMU (BNO055)
       - /dev/i2c-1:/dev/i2c-1
+      # I2C bus for motor driver (Yahboom)
+      - /dev/i2c-2:/dev/i2c-2
     volumes:
       - ./src/robot_driver:/ros2_ws/src/robot_driver:rw
       - ./maps:/ros2_ws/maps:rw

@@ -3,8 +3,8 @@
  * @brief ROS 2 driver node for Raspberry Pi 5 robot
  *
  * Hardware:
- * - Yahboom 4-channel motor driver (I2C address 0x16)
- * - BNO055 IMU sensor (I2C address 0x28)
+ * - Yahboom 4-channel motor driver (I2C address 0x16) on /dev/i2c-2
+ * - BNO055 IMU sensor (I2C address 0x28) on /dev/i2c-1
  *
  * This node:
  * - Subscribes to /cmd_vel and converts to motor commands
@@ -59,10 +59,11 @@ constexpr double MAX_WHEEL_SPEED = 100;  // Maximum motor PWM value (0-100)
 class DriverNode : public rclcpp::Node
 {
 public:
-    DriverNode() : Node("driver_node"), i2c_fd_(-1)
+    DriverNode() : Node("driver_node"), motor_fd_(-1), imu_fd_(-1)
     {
-        // Declare parameters
-        this->declare_parameter<std::string>("i2c_device", "/dev/i2c-1");
+        // Declare parameters for separate I2C devices
+        this->declare_parameter<std::string>("motor_i2c_device", "/dev/i2c-2");
+        this->declare_parameter<std::string>("imu_i2c_device", "/dev/i2c-1");
         this->declare_parameter<double>("wheel_base", WHEEL_BASE);
         this->declare_parameter<double>("max_linear_speed", 0.5);   // m/s
         this->declare_parameter<double>("max_angular_speed", 2.0);  // rad/s
@@ -70,20 +71,38 @@ public:
         this->declare_parameter<std::string>("imu_frame_id", "imu_link");
 
         // Get parameters
-        i2c_device_ = this->get_parameter("i2c_device").as_string();
+        motor_i2c_device_ = this->get_parameter("motor_i2c_device").as_string();
+        imu_i2c_device_ = this->get_parameter("imu_i2c_device").as_string();
         wheel_base_ = this->get_parameter("wheel_base").as_double();
         max_linear_speed_ = this->get_parameter("max_linear_speed").as_double();
         max_angular_speed_ = this->get_parameter("max_angular_speed").as_double();
         int imu_rate = this->get_parameter("imu_publish_rate").as_int();
         imu_frame_id_ = this->get_parameter("imu_frame_id").as_string();
 
-        // Initialize I2C
-        if (!initI2C()) {
-            RCLCPP_ERROR(this->get_logger(), "Failed to initialize I2C device: %s", i2c_device_.c_str());
-            RCLCPP_ERROR(this->get_logger(), "Please check I2C connection and permissions.");
+        // Initialize I2C for motor driver
+        motor_fd_ = initI2C(motor_i2c_device_);
+        if (motor_fd_ < 0) {
+            RCLCPP_ERROR(this->get_logger(), "Failed to initialize motor I2C device: %s", motor_i2c_device_.c_str());
+            RCLCPP_ERROR(this->get_logger(), "Please check I2C connection and permissions for motor driver.");
             rclcpp::shutdown();
             return;
         }
+        RCLCPP_INFO(this->get_logger(), "Motor I2C initialized on %s", motor_i2c_device_.c_str());
+
+        // Initialize I2C for IMU
+        imu_fd_ = initI2C(imu_i2c_device_);
+        if (imu_fd_ < 0) {
+            RCLCPP_ERROR(this->get_logger(), "Failed to initialize IMU I2C device: %s", imu_i2c_device_.c_str());
+            RCLCPP_ERROR(this->get_logger(), "Please check I2C connection and permissions for IMU.");
+            // Close motor fd before shutdown
+            if (motor_fd_ >= 0) {
+                close(motor_fd_);
+                motor_fd_ = -1;
+            }
+            rclcpp::shutdown();
+            return;
+        }
+        RCLCPP_INFO(this->get_logger(), "IMU I2C initialized on %s", imu_i2c_device_.c_str());
 
         // Initialize BNO055 IMU
         if (!initBNO055()) {
@@ -118,7 +137,8 @@ public:
         last_cmd_time_ = this->now();
 
         RCLCPP_INFO(this->get_logger(), "Driver node initialized.");
-        RCLCPP_INFO(this->get_logger(), "  - I2C device: %s", i2c_device_.c_str());
+        RCLCPP_INFO(this->get_logger(), "  - Motor I2C device: %s", motor_i2c_device_.c_str());
+        RCLCPP_INFO(this->get_logger(), "  - IMU I2C device: %s", imu_i2c_device_.c_str());
         RCLCPP_INFO(this->get_logger(), "  - Wheel base: %.3f m", wheel_base_);
         RCLCPP_INFO(this->get_logger(), "  - IMU rate: %d Hz", imu_rate);
     }
@@ -128,16 +148,27 @@ public:
         // Stop motors on shutdown
         setMotorSpeeds(0, 0, 0, 0);
 
-        if (i2c_fd_ >= 0) {
-            close(i2c_fd_);
+        // Close motor I2C file descriptor
+        if (motor_fd_ >= 0) {
+            close(motor_fd_);
+            RCLCPP_INFO(this->get_logger(), "Motor I2C device closed.");
         }
+
+        // Close IMU I2C file descriptor
+        if (imu_fd_ >= 0) {
+            close(imu_fd_);
+            RCLCPP_INFO(this->get_logger(), "IMU I2C device closed.");
+        }
+
         RCLCPP_INFO(this->get_logger(), "Driver node shutdown. Motors stopped.");
     }
 
 private:
-    // I2C file descriptor
-    int i2c_fd_;
-    std::string i2c_device_;
+    // Separate I2C file descriptors for motor and IMU
+    int motor_fd_;
+    int imu_fd_;
+    std::string motor_i2c_device_;
+    std::string imu_i2c_device_;
     bool imu_initialized_ = false;
 
     // Robot parameters
@@ -156,25 +187,29 @@ private:
     rclcpp::Time last_cmd_time_;
 
     /**
-     * @brief Initialize I2C bus
+     * @brief Initialize I2C bus and return file descriptor
+     * @param device_path Path to the I2C device (e.g., "/dev/i2c-1")
+     * @return File descriptor on success, -1 on failure
      */
-    bool initI2C()
+    int initI2C(const std::string& device_path)
     {
-        i2c_fd_ = open(i2c_device_.c_str(), O_RDWR);
-        if (i2c_fd_ < 0) {
+        int fd = open(device_path.c_str(), O_RDWR);
+        if (fd < 0) {
             RCLCPP_ERROR(this->get_logger(), "Cannot open I2C device %s: %s",
-                         i2c_device_.c_str(), strerror(errno));
-            return false;
+                         device_path.c_str(), strerror(errno));
+            return -1;
         }
-        return true;
+        return fd;
     }
 
     /**
-     * @brief Set I2C slave address
+     * @brief Set I2C slave address for a specific file descriptor
+     * @param fd File descriptor for the I2C device
+     * @param addr I2C slave address
      */
-    bool setI2CAddress(uint8_t addr)
+    bool setI2CAddress(int fd, uint8_t addr)
     {
-        if (ioctl(i2c_fd_, I2C_SLAVE, addr) < 0) {
+        if (ioctl(fd, I2C_SLAVE, addr) < 0) {
             RCLCPP_ERROR(this->get_logger(), "Cannot set I2C address 0x%02X: %s",
                          addr, strerror(errno));
             return false;
@@ -183,12 +218,12 @@ private:
     }
 
     /**
-     * @brief Write a byte to I2C register
+     * @brief Write a byte to I2C register using IMU file descriptor
      */
     bool writeRegister(uint8_t reg, uint8_t value)
     {
         uint8_t buffer[2] = {reg, value};
-        if (write(i2c_fd_, buffer, 2) != 2) {
+        if (write(imu_fd_, buffer, 2) != 2) {
             RCLCPP_ERROR(this->get_logger(), "I2C write failed for register 0x%02X", reg);
             return false;
         }
@@ -196,14 +231,14 @@ private:
     }
 
     /**
-     * @brief Read bytes from I2C register
+     * @brief Read bytes from I2C register using IMU file descriptor
      */
     bool readRegisters(uint8_t reg, uint8_t* buffer, size_t length)
     {
-        if (write(i2c_fd_, &reg, 1) != 1) {
+        if (write(imu_fd_, &reg, 1) != 1) {
             return false;
         }
-        if (read(i2c_fd_, buffer, length) != static_cast<ssize_t>(length)) {
+        if (read(imu_fd_, buffer, length) != static_cast<ssize_t>(length)) {
             return false;
         }
         return true;
@@ -214,7 +249,7 @@ private:
      */
     bool initBNO055()
     {
-        if (!setI2CAddress(BNO055_ADDR)) {
+        if (!setI2CAddress(imu_fd_, BNO055_ADDR)) {
             return false;
         }
 
@@ -270,7 +305,7 @@ private:
      */
     void readAndPublishIMU()
     {
-        if (!setI2CAddress(BNO055_ADDR)) {
+        if (!setI2CAddress(imu_fd_, BNO055_ADDR)) {
             return;
         }
 
@@ -348,7 +383,7 @@ private:
     }
 
     /**
-     * @brief Set motor speeds via I2C
+     * @brief Set motor speeds via I2C (uses motor_fd_)
      * @param lf Left front motor speed (-100 to 100)
      * @param rf Right front motor speed (-100 to 100)
      * @param lr Left rear motor speed (-100 to 100)
@@ -356,7 +391,7 @@ private:
      */
     bool setMotorSpeeds(int lf, int rf, int lr, int rr)
     {
-        if (!setI2CAddress(MOTOR_DRIVER_ADDR)) {
+        if (!setI2CAddress(motor_fd_, MOTOR_DRIVER_ADDR)) {
             return false;
         }
 
@@ -379,7 +414,7 @@ private:
             uint8_t direction = (speed >= 0) ? 0 : 1;
             uint8_t abs_speed = static_cast<uint8_t>(std::abs(speed));
             uint8_t buffer[3] = {reg, direction, abs_speed};
-            if (write(i2c_fd_, buffer, 3) != 3) {
+            if (write(motor_fd_, buffer, 3) != 3) {
                 RCLCPP_WARN(this->get_logger(), "Failed to send motor command for register 0x%02X", reg);
                 return false;
             }

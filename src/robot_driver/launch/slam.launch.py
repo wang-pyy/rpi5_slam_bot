@@ -93,16 +93,18 @@ def generate_launch_description():
     )
 
     # Robot Driver Node (motor control + IMU)
+    # Motor driver uses /dev/i2c-2, IMU uses /dev/i2c-1
     driver_node = Node(
         package='robot_driver',
         executable='driver_node',
         name='driver_node',
         parameters=[{
-            'i2c_device': '/dev/i2c-1',
-            'wheel_base': 0.15,           # Adjust based on your robot
-            'max_linear_speed': 0.5,      # m/s
-            'max_angular_speed': 2.0,     # rad/s
-            'imu_publish_rate': 50,       # Hz
+            'motor_i2c_device': '/dev/i2c-2',  # Yahboom motor driver
+            'imu_i2c_device': '/dev/i2c-1',    # BNO055 IMU
+            'wheel_base': 0.15,                # Adjust based on your robot
+            'max_linear_speed': 0.5,           # m/s
+            'max_angular_speed': 2.0,          # rad/s
+            'imu_publish_rate': 50,            # Hz
             'imu_frame_id': 'imu_link',
         }],
         output='screen'
